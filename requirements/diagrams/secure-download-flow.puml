@@ -1,0 +1,107 @@
+@startuml Secure Download Mechanism Flow
+!theme blueprint
+title Secure File Download System (SR-003)
+
+actor User
+participant "Web UI" as UI
+participant "Download Service" as Download
+participant "Token Service" as Token
+participant "Access Control" as Access
+participant "File Storage" as Storage
+participant "Audit Logger" as Logger
+participant "Cleanup Service" as Cleanup
+
+== Token Generation ==
+Download -> Token: generateDownloadToken(fileId, userId)
+Token -> Token: Generate UUID v4 token
+Token -> Token: Set expiration time (24 hours default)
+Token -> Token: Set max downloads (configurable)
+Token -> Storage: Store token metadata
+note over Storage: Token metadata:\n- tokenId\n- fileId\n- userId\n- expiresAt\n- maxDownloads\n- downloadsUsed: 0
+
+Token --> Download: {token, expiresAt, maxDownloads, boundToUser}
+Download --> UI: Download link with token
+
+== Download Request ==
+User -> UI: Click download link
+UI -> Download: downloadFile(token)
+Download -> Token: validateDownloadAccess(token, userId)
+
+== Access Validation ==
+Token -> Access: Check token exists and not expired
+Access -> Access: Verify token belongs to requesting user
+Access -> Access: Check download count < maxDownloads
+
+alt Token invalid/expired
+    Access --> Token: {isValid: false, isExpired: true, errorCode: "TOKEN_EXPIRED"}
+    Token --> Download: Access denied
+    Download --> UI: Token expired error
+    UI --> User: "Download link has expired. Please generate a new export."
+else Token valid but max downloads exceeded
+    Access --> Token: {isValid: false, errorCode: "MAX_DOWNLOADS_EXCEEDED"}
+    Token --> Download: Access denied
+    Download --> UI: Download limit exceeded
+    UI --> User: "Download limit reached. Please generate a new export."
+else Valid access
+    Access --> Token: {isValid: true, downloadsRemaining: N}
+
+    == File Retrieval ==
+    Token -> Storage: Retrieve file by token
+    Storage -> Storage: Verify file exists and accessible
+
+    alt File not found
+        Storage --> Token: File not found error
+        Token --> Download: File unavailable
+        Download --> UI: File no longer available
+        UI --> User: "File no longer available. Please generate a new export."
+    else File available
+        == Download Initiation ==
+        Storage -> Storage: Increment download counter
+        Storage -> Logger: Log download attempt
+        note over Logger: Audit log:\n- userId\n- fileId\n- downloadTime\n- userIP\n- userAgent
+
+        Storage --> Token: File stream ready
+        Token -> Token: Decrement remaining downloads
+        Token --> Download: {fileStream, mimeType: "text/csv", fileName, remainingDownloads}
+
+        == File Transfer ==
+        Download -> Download: Set HTTP headers (Content-Disposition, Content-Type)
+        Download -> Download: Enable streaming for large files
+        Download --> UI: Start file download
+        UI --> User: File download begins
+
+        == Post-Download Actions ==
+        Download -> Logger: Log successful download
+        note over Logger: Success log:\n- downloadCompleted: true\n- fileSize\n- downloadDuration
+    end
+end
+
+== Background Cleanup Process ==
+note over Cleanup: Runs every hour
+Cleanup -> Storage: Find expired tokens and files
+Storage --> Cleanup: List of expired items
+
+loop For each expired item
+    Cleanup -> Storage: Delete expired file
+    Cleanup -> Token: Remove expired token metadata
+    Cleanup -> Logger: Log cleanup action
+end
+
+== Token Regeneration ==
+alt User requests new download after expiry
+    User -> UI: Request new download
+    UI -> Download: Check if original file still exists
+
+    alt Original file expired
+        Download --> UI: Must regenerate entire export
+        UI --> User: "Please create a new export"
+    else File still valid
+        Download -> Token: generateDownloadToken(existingFileId, userId)
+        note over Token: Creates NEW token, does not revive expired ones
+        Token --> Download: New download token
+        Download --> UI: New download link
+        UI --> User: Fresh download link provided
+    end
+end
+
+@enduml

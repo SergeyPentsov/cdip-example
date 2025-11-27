@@ -1,0 +1,141 @@
+@startuml Error Handling and Edge Cases Flow
+!theme blueprint
+title Error Handling and Edge Cases
+
+actor User
+participant "Web UI" as UI
+participant "Export Service" as Export
+participant "Rate Limiter" as RateLimit
+participant "Error Handler" as ErrorHandler
+participant "Notification Service" as Notify
+participant "Background Job" as Job
+participant "Monitoring" as Monitor
+
+== Rate Limiting Protection ==
+User -> UI: Multiple rapid export requests
+UI -> Export: generateTransactionCSV(userId, dateRange, filters)
+Export -> RateLimit: checkRateLimit(userId)
+
+alt Rate limit exceeded
+    RateLimit --> Export: {allowed: false, retryAfter: 300}
+    Export -> ErrorHandler: Handle rate limit error
+    ErrorHandler --> UI: Rate limit exceeded error
+    UI --> User: "Too many requests. Please wait 5 minutes before trying again."
+else Within rate limits
+    RateLimit --> Export: {allowed: true, remainingRequests: N}
+
+    == Large Dataset Handling ==
+    Export -> Export: Check estimated dataset size
+
+    alt Very large dataset (> 100MB estimated)
+        Export -> Job: Queue background processing job
+        Job -> Job: Start async processing
+        Job --> Export: {jobId, estimatedCompletion: "15 minutes"}
+        Export --> UI: Background job started
+        UI --> User: "Large export in progress. You'll be notified when ready."
+
+        == Background Job Monitoring ==
+        loop Every 30 seconds
+            UI -> Job: checkJobStatus(jobId)
+            alt Job still processing
+                Job --> UI: {status: "processing", progress: "45%"}
+                UI --> User: Update progress bar
+            else Job completed
+                Job --> UI: {status: "completed", downloadToken: "abc123"}
+                UI -> Notify: Send completion notification
+                Notify --> User: Email/push notification: "Export ready for download"
+            else Job failed
+                Job -> ErrorHandler: Handle job failure
+                Job --> UI: {status: "failed", error: "Database timeout"}
+                UI --> User: "Export failed. Please try with a smaller date range."
+            end
+        end
+    end
+end
+
+== Database Connection Issues ==
+Export -> Export: Attempt database query
+alt Database connection timeout
+    Export -> ErrorHandler: Handle database timeout
+    ErrorHandler -> Monitor: Log database issue
+    ErrorHandler -> ErrorHandler: Implement exponential backoff
+    ErrorHandler -> Export: Retry with backoff
+
+    alt Retry successful
+        Export --> UI: Continue normal flow
+    else All retries failed
+        ErrorHandler --> UI: Database unavailable error
+        UI --> User: "Service temporarily unavailable. Please try again later."
+    end
+end
+
+== Memory Management for Large Exports ==
+Export -> Export: Check available system memory
+alt Insufficient memory for dataset
+    Export -> Job: Use streaming approach
+    Job -> Job: Process data in 1000-record chunks
+
+    loop Process chunks
+        Job -> Job: Process chunk and write to file
+        Job -> Job: Clear chunk from memory
+        alt Memory pressure detected
+            Job -> Job: Reduce chunk size
+            Job -> Monitor: Report memory pressure
+        end
+    end
+else Sufficient memory
+    Export -> Export: Process in memory (faster)
+end
+
+== File Storage Issues ==
+Export -> Export: Attempt to create temporary file
+alt Storage space full
+    Export -> ErrorHandler: Handle storage full error
+    ErrorHandler -> Notify: Alert system administrators
+    ErrorHandler --> UI: Storage unavailable error
+    UI --> User: "Export service temporarily unavailable. Please try again later."
+else Storage permission denied
+    ErrorHandler -> Monitor: Log permission error
+    ErrorHandler --> UI: System configuration error
+    UI --> User: "Technical issue detected. Support has been notified."
+end
+
+== Data Quality Issues ==
+Export -> Export: Validate transaction data
+alt Corrupted data detected
+    Export -> ErrorHandler: Handle data corruption
+    ErrorHandler -> Monitor: Log data quality issue
+    ErrorHandler -> ErrorHandler: Skip corrupted records
+    ErrorHandler --> UI: {warning: "Some records skipped due to data issues"}
+    UI --> User: "Export completed with warnings. X records were skipped."
+else Missing critical fields
+    Export -> ErrorHandler: Handle missing data
+    ErrorHandler --> UI: {error: "Critical data missing", affectedRecords: [...]}
+    UI --> User: "Cannot export: missing required data in some transactions."
+end
+
+== Network and Download Issues ==
+User -> UI: Start file download
+UI -> UI: Monitor download progress
+
+alt Download interrupted
+    UI -> UI: Detect connection loss
+    UI --> User: "Download interrupted. Click to resume."
+    User -> UI: Resume download
+    UI -> Export: Request download resume (Range header)
+    Export --> UI: Resume file transfer
+else Download corrupted
+    UI -> UI: Verify file integrity
+    UI --> User: "Download may be corrupted. Please try again."
+end
+
+== Security Edge Cases ==
+alt Suspicious download patterns
+    Monitor -> Monitor: Detect unusual activity
+    Monitor -> RateLimit: Increase restrictions for user
+    Monitor -> ErrorHandler: Log security event
+    ErrorHandler --> UI: Additional verification required
+    UI --> User: "Please verify your identity to continue."
+end
+
+@enduml

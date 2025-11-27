@@ -1,0 +1,47 @@
+@startuml System Integration Overview
+!theme blueprint
+title System Integration and Component Overview
+
+participant "User Interface" as UI
+participant "Export Controller" as Controller
+participant "Date Filter Service" as DateFilter
+participant "CSV Generator" as CSV
+participant "Token Service" as Token
+participant "File Storage" as Storage
+participant "Database" as DB
+participant "Background Jobs" as Jobs
+participant "Audit Logger" as Audit
+
+== System Initialization ==
+UI -> Controller: System startup
+Controller -> DateFilter: Initialize date filtering service
+Controller -> CSV: Initialize CSV generation service
+Controller -> Token: Initialize token management
+Controller -> Storage: Initialize file storage
+Controller -> Jobs: Initialize background job processor
+
+== Component Dependencies ==
+note over DateFilter, DB: Date Filter Service depends on Database
+note over CSV, Storage: CSV Generator depends on File Storage
+note over Token, Storage: Token Service depends on Storage
+note over Controller, Audit: All operations logged via Audit Logger
+
+== Inter-Service Communication ==
+Controller -> DateFilter: Data retrieval requests
+DateFilter -> DB: Optimized queries with indexing
+CSV -> Storage: File creation and management
+Token -> Storage: Secure token metadata storage
+Jobs -> CSV: Large dataset processing
+Audit -> Storage: Centralized logging
+
+== Data Flow Architecture ==
+note over UI: User interactions and validation
+note over Controller: Business logic coordination
+note over DateFilter: Data access and filtering
+note over CSV: File generation and formatting
+note over Token: Security and access control
+note over Storage: Persistent data management
+note over Jobs: Asynchronous processing
+note over Audit: Security and compliance logging
+
+@enduml

@@ -1,0 +1,71 @@
+@startuml Date Range Filtering Flow
+!theme blueprint
+title Date Range Filtering and Data Retrieval (SR-002)
+
+actor User
+participant "Web UI" as UI
+participant "Date Filter Service" as DateFilter
+participant "Query Optimizer" as Optimizer
+participant "Database" as DB
+participant "Cache Layer" as Cache
+
+== Date Range Input ==
+User -> UI: Enter start/end dates
+UI -> DateFilter: validateDateRange(startDate, endDate)
+
+DateFilter -> DateFilter: Check date format (ISO 8601)
+DateFilter -> DateFilter: Validate start <= end
+DateFilter -> DateFilter: Handle timezone conversion
+
+alt Invalid date input
+    DateFilter --> UI: {isValid: false, errors: ["Invalid date format"]}
+    UI --> User: Show date validation errors
+else Valid dates
+    DateFilter --> UI: {isValid: true, normalizedDates: {start, end}}
+
+    == Filter Criteria Selection ==
+    User -> UI: Select additional filters (category, account, type)
+    UI -> DateFilter: estimateResultSize(userId, dateRange, filters)
+
+    == Query Optimization ==
+    DateFilter -> Optimizer: Build optimized query
+    Optimizer -> Optimizer: Select appropriate indexes (user_id, date, category)
+    Optimizer -> Cache: Check cached result for similar query
+
+    alt Cache hit
+        Cache --> DateFilter: Cached transaction data
+    else Cache miss
+        Optimizer -> DB: Execute query with date range optimization
+        note over DB: Uses indexes on:\n- user_id + transaction_date\n- category_id\n- account_id
+        DB --> Optimizer: Raw transaction data
+        Optimizer -> Cache: Store result in cache
+        Optimizer --> DateFilter: Optimized result set
+    end
+
+    == Result Size Management ==
+    DateFilter -> DateFilter: Check result count against limits
+
+    alt Exceeds maximum limit
+        DateFilter --> UI: {error: "Too many results", suggestedDateRange: "smaller"}
+        UI --> User: Suggest smaller date range
+    else Within limits
+        DateFilter --> UI: {estimatedCount: N, estimatedSize: "X MB"}
+        UI --> User: Show estimated results before export
+
+        == Final Data Retrieval ==
+        User -> UI: Confirm export
+        UI -> DateFilter: getTransactionsByDateRange(userId, startDate, endDate, filters)
+
+        DateFilter -> Optimizer: Execute final query with pagination
+        Optimizer -> DB: SELECT * FROM transactions WHERE...
+        DB --> Optimizer: Transaction records
+
+        == Data Post-Processing ==
+        Optimizer -> Optimizer: Apply user access controls
+        Optimizer -> Optimizer: Sort by date descending
+        Optimizer --> DateFilter: Filtered and sorted transactions
+        DateFilter --> UI: Array of transaction objects
+    end
+end
+
+@enduml

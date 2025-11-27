@@ -1,0 +1,84 @@
+@startuml CSV Generation Detailed Flow
+!theme blueprint
+title CSV File Generation and Formatting (SR-001)
+
+actor User
+participant "Export Service" as Export
+participant "CSV Generator" as CSV
+participant "Data Validator" as Validator
+participant "Formatter" as Formatter
+participant "File Storage" as Storage
+participant "Background Job" as Job
+
+== CSV Generation Request ==
+Export -> CSV: Generate CSV from transaction data
+CSV -> Validator: validateCSVData(transactions)
+
+== Data Validation Phase ==
+Validator -> Validator: Check for null/missing values
+Validator -> Validator: Validate data types and formats
+Validator -> Validator: Check field completeness
+
+alt Data validation fails
+    Validator --> CSV: {isValid: false, errors: [...], warningCount: N}
+    CSV --> Export: Validation failed response
+else Data validation passes
+    Validator --> CSV: {isValid: true, errors: [], warningCount: 0}
+
+    == CSV Header Generation ==
+    CSV -> Formatter: Generate CSV headers
+    Formatter -> Formatter: Create header row: "date,amount,currency,category,account,description,counterparty,id"
+    Formatter --> CSV: Header row string
+
+    == Transaction Row Processing ==
+    loop For each transaction
+        CSV -> Formatter: formatCSVRow(transaction)
+
+        == Field Formatting ==
+        Formatter -> Formatter: Format date (ISO 8601: YYYY-MM-DD)
+        Formatter -> Formatter: Format amount (decimal precision: 2 places)
+        Formatter -> Formatter: Escape special characters in description
+        note over Formatter: RFC 4180 Compliance:\n- Escape quotes by doubling\n- Wrap fields with commas/quotes in quotes\n- Handle newlines in fields
+
+        Formatter -> Formatter: Apply currency formatting
+        Formatter -> Formatter: Sanitize text fields (category, description, counterparty)
+        Formatter --> CSV: Formatted CSV row string
+    end
+
+    == File Creation ==
+    alt Small dataset (< 10MB)
+        CSV -> Storage: Create file in memory
+        Storage -> Storage: Write header + all rows
+        Storage --> CSV: File created successfully
+    else Large dataset (>= 10MB)
+        CSV -> Job: Queue background job for large export
+        Job -> Storage: Create file with streaming
+
+        == Streaming CSV Generation ==
+        loop Process in batches
+            Job -> Formatter: Format batch of transactions
+            Formatter --> Job: Formatted batch
+            Job -> Storage: Append batch to file
+        end
+
+        Job -> Job: Update job progress
+        Job --> CSV: Background job queued
+        CSV --> Export: Job ID for tracking
+    end
+
+    == File Finalization ==
+    Storage -> Storage: Set UTF-8 encoding
+    Storage -> Storage: Validate file size against limits
+    Storage -> Storage: Generate unique file identifier
+    Storage -> Storage: Set file expiration (24 hours)
+    Storage --> CSV: {fileId, filePath, fileSize}
+
+    == Quality Validation ==
+    CSV -> CSV: Test file can be opened/parsed
+    CSV -> CSV: Verify row count matches input
+    CSV -> CSV: Validate RFC 4180 compliance
+
+    CSV --> Export: {fileId, mimeType: "text/csv", encoding: "utf-8", size: fileSize}
+end
+
+@enduml

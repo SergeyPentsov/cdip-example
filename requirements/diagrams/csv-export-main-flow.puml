@@ -1,0 +1,89 @@
+@startuml CSV Export Main Flow
+!theme blueprint
+title Transaction CSV Export - Main Flow (SR-001, SR-002, SR-003)
+
+actor User
+participant "Web UI" as UI
+participant "Export Service" as Export
+participant "Date Filter Service" as DateFilter
+participant "CSV Generator" as CSV
+participant "Token Service" as Token
+participant "File Storage" as Storage
+participant "Database" as DB
+
+== Date Range Selection & Validation ==
+User -> UI: Select date range and filters
+UI -> DateFilter: validateDateRange(startDate, endDate)
+DateFilter -> DateFilter: Validate date format and logic
+DateFilter --> UI: Validation result
+
+alt Invalid date range
+    UI --> User: Show validation errors
+else Valid date range
+    UI -> DateFilter: estimateResultSize(userId, dateRange, filters)
+    DateFilter -> DB: Query transaction count
+    DB --> DateFilter: Count result
+    DateFilter --> UI: Estimated size and count
+
+    alt Large dataset warning
+        UI --> User: Show size warning, confirm export
+        User -> UI: Confirm export
+    end
+
+    == Transaction Data Retrieval ==
+    UI -> Export: generateTransactionCSV(userId, dateRange, filters)
+    Export -> DateFilter: getTransactionsByDateRange(userId, dateRange, filters)
+    DateFilter -> DB: Execute optimized query with indexes
+    DB --> DateFilter: Transaction data array
+    DateFilter --> Export: Filtered transactions
+
+    == CSV Generation ==
+    Export -> CSV: validateCSVData(transactions)
+    CSV -> CSV: Check data completeness and accuracy
+    CSV --> Export: Validation result
+
+    alt Data validation fails
+        Export --> UI: Return validation errors
+        UI --> User: Display data errors
+    else Data valid
+        Export -> CSV: Generate CSV file
+        loop For each transaction
+            CSV -> CSV: formatCSVRow(transaction)
+        end
+        CSV -> CSV: Apply RFC 4180 compliance
+        CSV -> Storage: Store temporary file with unique ID
+        Storage --> CSV: File ID and path
+        CSV --> Export: File generation complete
+
+        == Secure Download Setup ==
+        Export -> Token: generateDownloadToken(fileId, userId)
+        Token -> Token: Generate cryptographically secure token
+        Token -> Storage: Store token metadata with expiration
+        Token --> Export: Download token with metadata
+
+        Export --> UI: {downloadToken, mimeType, encoding, estimatedSize}
+        UI --> User: Display download link with expiration time
+    end
+end
+
+== File Download ==
+User -> UI: Click download link
+UI -> Token: downloadFile(downloadToken)
+Token -> Token: validateDownloadAccess(token, userId)
+
+alt Invalid or expired token
+    Token --> UI: Access denied error
+    UI --> User: Show token expired message
+else Valid token
+    Token -> Storage: Retrieve file by token
+    Storage --> Token: File stream
+    Token -> Token: Decrement download counter
+    Token --> UI: {fileStream, mimeType, fileName, remainingDownloads}
+    UI --> User: Start file download
+end
+
+== Background Cleanup ==
+note over Storage: Automated cleanup service runs periodically
+Storage -> Storage: Remove expired files and tokens
+
+@enduml
